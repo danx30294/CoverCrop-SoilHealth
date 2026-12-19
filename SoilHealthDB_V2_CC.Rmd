@@ -1,5 +1,5 @@
 ---
-title: "Effects of cover crops on soil health: a global meta-analysis"
+title: "Cover crops improve soil health despite greenhouse gas trade-offs: A global meta-analysis"
 output:
   html_document: default
   pdf_document: default
@@ -12,6 +12,7 @@ knitr::opts_chunk$set(message = TRUE, include = TRUE, echo = FALSE,
 library(dplyr); library(tidyr); library(stringr); library(ggplot2); library(maps)
 library(metafor); library(patchwork)
 library(igraph); library(ggraph); library(tidygraph)
+# The terra package is also needed (called as terra::)
 
 dir.create("outputs", showWarnings = FALSE)
 ```
@@ -53,53 +54,6 @@ write.csv(covariates, "data/site_covariates.csv", row.names = FALSE)
 ```
 
 
-# Figure 1. Site map
-
-```{r figure1}
-# The data file contains cover crop (CC) observations only
-SHDB_CC <- read.csv("data/SoilHealthDB_V2_CC.csv",
-                    header = TRUE, fileEncoding = "UTF-8", na = c("", "NA"))
-
-# Number of observations per site (point size capped at 75 observations)
-siteInfor_CC <- SHDB_CC %>% dplyr::select(Latitude, Longitude) %>%
-  filter(!is.na(Latitude)) %>% group_by(Latitude, Longitude) %>%
-  tally() %>% mutate(N = ifelse(n >= 75, 75, n), var_size = mean(N) * 0.5 + N * 0.05)
-
-n_obs_CC   <- nrow(SHDB_CC)
-n_study_CC <- n_distinct(SHDB_CC$StudyID)
-
-world <- map_data("world", region = ".", exact = FALSE)
-
-sitemap <- ggplot(world, aes(x = long, y = lat, group = group)) +
-  geom_polygon(color = "white", fill = "gray") +
-  geom_point(data = siteInfor_CC,
-             aes(x = Longitude, y = Latitude, size = var_size),
-             inherit.aes = FALSE,
-             shape = 1, col = "#2ECC71", alpha = 0.7) +
-  geom_point(data = data.frame(x = -178, y = -40), aes(x = x, y = y),
-             inherit.aes = FALSE, shape = 1, col = "#2ECC71", size = 5) +
-  annotate("text", x = -170, y = -40,
-           label = paste0("Cover crops (", n_obs_CC, "/", n_study_CC, ")"),
-           size = 4, hjust = 0) +
-  scale_x_continuous(name = "Longitude", breaks = seq(-180, 180, 30)) +
-  scale_y_continuous(name = "Latitude",  breaks = seq(-60, 90, 20), limits = c(-60, 90)) +
-  theme_bw() +
-  theme(
-    axis.text  = element_text(size = 12),
-    axis.title = element_text(size = 15),
-    axis.title.x = element_text(margin = margin(t = 10)),
-    axis.title.y = element_text(margin = margin(r = 10)),
-    panel.grid   = element_blank(),
-    panel.border = element_rect(colour = "black", fill = NA, linewidth = 1.5),
-    legend.position = "none"
-  )
-print(sitemap)
-
-ggsave("outputs/Figure 1.jpg", plot = sitemap, width = 9, height = 4, dpi = 300)
-ggsave("outputs/Figure 1.pdf", plot = sitemap, width = 9, height = 4, units = "in", dpi = 300)
-```
-
-
 # Figure 2. Overall effect sizes
 
 ```{r figure2}
@@ -121,6 +75,12 @@ assign_group <- function(ind){ for(g in names(group_list)) if(ind %in% group_lis
 disp_lab <- c(OC="SOC", Nmineralization="Nmin", BiomassCash="Biomass",
               N2O="N\u2082O", CO2="CO\u2082", CH4="CH\u2084")
 lab_of <- function(x){ x <- as.character(x); ifelse(x %in% names(disp_lab), disp_lab[x], x) }
+minus <- function(x) sub("-", "\u2212", x)   # minus sign in figure labels
+# Plot labels with true subscripts (N2O, CO2, CH4); x = label text
+lab_math <- function(x, face="plain") {
+  x <- gsub("\u2082", "\"[\"2\"]*\"", gsub("\u2084", "\"[\"4\"]*\"", x))
+  parse(text=paste0(face, "(\"", x, "\")"))
+}
 
 # The data file contains cover crop (CC) observations only
 SHDB_CC <- read.csv("data/SoilHealthDB_V2_CC.csv",
@@ -148,9 +108,11 @@ is_drop_co2 <- is_bio_co2 | is_ghgi_co2
 
 SHDB_CC[is_drop_co2, c("CO2_C","CO2_T","CO2_C_SD","CO2_T_SD")] <- NA
 
+SHDB_CC$ObsID <- seq_len(nrow(SHDB_CC))   # one observation = one row (used in Figure 1)
+
 # Background columns and the 22 indicators (each indicator: _C, _T, _C_SD, _T_SD)
 background_name <- c(
-  "StudyID","Latitude","Longitude","Start_year","Sampling_year",
+  "ObsID","StudyID","Latitude","Longitude","Start_year","Sampling_year",
   "CCMiddleGroup","CC_Termination_method","CC_return_method",
   "No_C","No_T","PH_0","SAND_0","CLAY_0","AI")
 indicators <- c("BiomassCash_C","Yield_C","BD_C","OC_C","N_C","P_C","K_C","pH_C",
@@ -240,8 +202,8 @@ p <- ggplot(results_plot, aes(Pct_mean, Indicator, color=Group)) +
   geom_text(aes(x=Inf, label=paste0(N_obs,"/",N_study)), hjust=1.15, size=7, color="black") +
   scale_color_manual(values=group_colors) + scale_fill_manual(values=c(group_colors,"white"="white")) +
   facet_wrap(~Group, nrow=2, ncol=3, scales="free", labeller=labeller(Group=panel_labels)) +
-  scale_x_continuous(expand=expansion(mult=c(.05,.45))) +
-  scale_y_discrete(labels=lab_of) +
+  scale_x_continuous(labels=minus, expand=expansion(mult=c(.05,.45))) +
+  scale_y_discrete(labels=function(x) lab_math(lab_of(x))) +
   theme_classic(base_size=28) +
   theme(plot.title=element_blank(),
         strip.background=element_rect(fill="gray95",color="black",linewidth=1.2),
@@ -252,8 +214,68 @@ p <- ggplot(results_plot, aes(Pct_mean, Indicator, color=Group)) +
         panel.grid=element_blank(), axis.ticks=element_line(color="black",linewidth=1.0), axis.line=element_blank()) +
   labs(x="Mean effect size (%)", y=NULL)
 print(p)
-ggsave("outputs/Figure 2.pdf", p, width=20, height=14, dpi=300)
+ggsave("outputs/Figure 2.pdf", p, width=20, height=14, device=cairo_pdf)   # cairo_pdf keeps special characters
 ggsave("outputs/Figure 2.jpg", p, width=20, height=14, dpi=300)
+```
+
+
+# Figure 1. Site map
+
+```{r figure1, fig.height=2.85, fig.width=7.5}
+# Category and site of each effect size
+es_all <- bind_rows(lapply(names(effect_data_list), function(ind)
+  as.data.frame(effect_data_list[[ind]]) %>%
+    select(ObsID, StudyID, Latitude, Longitude) %>% mutate(Group=assign_group(ind)))) %>%
+  mutate(Group=factor(Group, levels=names(group_list)))
+cat("Observations:", n_distinct(es_all$ObsID), " Studies:", n_distinct(es_all$StudyID),
+    " Effect sizes:", nrow(es_all), "\n")
+
+# Observations per site and category with the most effect sizes
+site_group <- es_all %>% count(Latitude, Longitude, Group) %>% arrange(desc(n), Group) %>%
+  distinct(Latitude, Longitude, .keep_all=TRUE) %>% select(-n)
+site_info <- es_all %>% group_by(Latitude, Longitude) %>%
+  summarise(N=n_distinct(ObsID), .groups="drop") %>%
+  left_join(site_group, by=c("Latitude","Longitude")) %>% arrange(desc(N))
+
+# Cropland percentage, averaged to 0.2 degree grid cells (cells below 2% are not shown)
+crop_file <- "data/Global_cropland_3km_2019.tif"
+if (!file.exists(crop_file)) download.file(
+  "https://glad.geog.umd.edu/Potapov/Global_Crop/Data/Global_cropland_3km_2019.tif", crop_file, mode="wb")
+cropland <- terra::aggregate(terra::rast(crop_file), 8, mean, na.rm=TRUE)
+crop_ext <- as.vector(terra::ext(cropland)); crop_mat <- terra::as.matrix(cropland, wide=TRUE)
+# (empty cells are nearly transparent white, which avoids dark edges in the PDF)
+crop_col <- matrix("#FFFFFF01", nrow(crop_mat), ncol(crop_mat)); show <- !is.na(crop_mat) & crop_mat >= 2
+crop_col[show] <- colorRampPalette(c("#EEF3E4","#A9CB8C"))(101)[pmin(round(crop_mat[show]), 100) + 1]
+
+# Site map
+world <- map_data("world") %>% filter(region != "Antarctica")
+fig1 <- ggplot() +
+  geom_polygon(data=world, aes(long, lat, group=group), fill="grey93", color="grey93", linewidth=.1) +
+  annotation_raster(as.raster(crop_col), crop_ext[1], crop_ext[2], crop_ext[3], crop_ext[4]) +
+  geom_point(data=data.frame(x=0, y=0, p=c(0,100)), aes(x, y, color=p), alpha=0) +   # cropland legend only
+  geom_point(data=site_info, aes(Longitude, Latitude, size=pmin(N,50), fill=Group),
+             shape=21, color="black", stroke=.2) +
+  scale_color_gradient(low="#EEF3E4", high="#A9CB8C", limits=c(0,100), breaks=c(0,50,100), name="Cropland (%)",
+                       guide=guide_colorbar(order=3, direction="horizontal", title.position="top", barwidth=unit(2.4,"cm"),
+                                            barheight=unit(.2,"cm"),
+                                            theme=theme(legend.ticks=element_blank(),
+                                                        legend.text=element_text(size=7, margin=margin(t=1.5))))) +
+  scale_fill_manual(values=group_colors, name=NULL,
+                    guide=guide_legend(order=1, override.aes=list(size=2.4))) +
+  scale_size_area(max_size=3.6, breaks=c(1,10,25,50), labels=c("1","10","25","\u226550"), name="Observations per site",
+                  guide=guide_legend(order=2, direction="horizontal", title.position="top", nrow=1,
+                                     override.aes=list(fill="white", color="grey20", stroke=.3))) +
+  coord_quickmap(xlim=c(-192,180), ylim=c(-56,80), expand=FALSE) +
+  theme_void(base_size=9) +
+  theme(legend.position="inside", legend.position.inside=c(.105,.015), legend.justification.inside=c(0,0),
+        legend.box="vertical", legend.box.just="left", legend.spacing.y=unit(.12,"cm"), legend.margin=margin(0,0,0,0),
+        legend.key.height=unit(.29,"cm"), legend.key.width=unit(.36,"cm"), legend.key.spacing.x=unit(.12,"cm"),
+        legend.title=element_text(size=7, margin=margin(b=1.5)), legend.text=element_text(size=7, margin=margin(l=2)),
+        plot.margin=margin(2,2,2,2))
+
+print(fig1)
+ggsave("outputs/Figure 1.jpg", fig1, width=7.5, height=2.85, dpi=600, bg="white")
+ggsave("outputs/Figure 1.pdf", fig1, width=7.5, height=2.85, bg="white", device=cairo_pdf)
 ```
 
 
@@ -495,19 +517,20 @@ plot_lnrr_top <- function(indicator_name, data_all, ind_color, show_y_axis = TRU
     geom_hline(yintercept=0, linetype="dashed", color="gray40", linewidth=0.4) +
     annotate("point", x=n_total/2, y=mean_lnrr, color=ind_color, fill=ind_color,
              size=5, shape=23) +
-    annotate("text", x=n_total/2, y=mean_lnrr, label=sprintf("%+.1f%%", mean_pct),
+    annotate("text", x=n_total/2, y=mean_lnrr, label=minus(sprintf("%+.1f%%", mean_pct)),
              vjust=-1.3, size=5.5, fontface="bold", color="black") +
     annotate("text", x=n_total/2, y=y_lim[2]*0.92, label=sig_label, size=7, fontface="bold") +
     annotate("text", x=n_total/2, y=y_lim[1]*0.92, label=sprintf("italic(n) == %d", n_total),
              parse=TRUE, size=5, color="black") +
-    scale_y_continuous(limits=y_lim) +
-    labs(x=NULL, y=if (show_y_axis) "lnRR" else NULL, title=lab_of(indicator_name)) +
+    scale_y_continuous(limits=y_lim, labels=c("\u22121.0","\u22120.5","0.0","0.5","1.0")) +
+    {if (show_y_axis) annotate("text", x=-Inf, y=0, label="lnRR", angle=90, vjust=-3, size=16/.pt)} +
+    coord_cartesian(clip="off") +
+    labs(x=NULL, y=NULL, title=lab_math(lab_of(indicator_name), "bold")) +
     theme_classic(base_size=14) +
     theme(axis.text.x=element_blank(), axis.ticks.x=element_blank(), axis.line.x=element_blank(),
           axis.text.y = if (show_y_axis) element_text(size=16) else element_blank(),
           axis.ticks.y= if (show_y_axis) element_line() else element_blank(),
           axis.line=element_blank(),
-          axis.title.y= if (show_y_axis) element_text(size=16, margin=margin(r=-3)) else element_blank(),
           panel.border=element_rect(color="black", fill=NA, linewidth=0.7),
           plot.title=element_text(hjust=0.5, face="bold", size=22),
           plot.margin=margin(8,10,4,10))
@@ -549,12 +572,13 @@ plot_forest_indicator <- function(indicator_name, results_sg, results_het,
   if (is.null(x_limit)) {
     x_max <- max(abs(c(pd$Pct_lower, pd$Pct_upper)), na.rm=TRUE)
     x_max <- ceiling(x_max/10)*10; x_limit <- c(-x_max, x_max) }
-  x_limit_plot <- c(x_limit[1], x_limit[2]*1.60)
+  x_limit_plot <- c(x_limit[1], x_limit[2]*1.80)
 
   # Moderator label with between-group significance: (*) p < 0.05, ns otherwise
   mod_label_df <- pd %>% group_by(Moderator) %>%
     summarise(y_label=max(row_pos)+0.5, P_between=first(P_between), .groups="drop") %>%
-    mutate(p_label=case_when(is.na(P_between)~"", P_between<0.05~"*", TRUE~"ns"),
+    mutate(y_label=y_label + ifelse(y_label < max(y_label), 0.13, 0),   # closer to the separator line
+           p_label=case_when(is.na(P_between)~"", P_between<0.05~"*", TRUE~"ns"),
            mod_text=paste0(mod_labels[Moderator],
                            ifelse(p_label!="", paste0("  (", p_label, ")"), "")))
 
@@ -570,10 +594,10 @@ plot_forest_indicator <- function(indicator_name, results_sg, results_het,
               aes(x=x_limit_plot[2], label=paste0(N_total,"/",N_study)),
               hjust=1.05, size=5, color="black") +
     coord_cartesian(xlim=x_limit_plot, clip="off") +
-    scale_x_continuous(breaks=scales::pretty_breaks()(x_limit),
+    scale_x_continuous(breaks=scales::pretty_breaks(n=4)(x_limit), labels=minus,
                        expand=expansion(mult=c(0.02,0.02))) +
     scale_y_continuous(breaks=pd$row_pos,
-                       labels=ifelse(pd$Level=="MMT","Mixed", pd$Level),
+                       labels=ifelse(pd$Level=="MMT","Mixture", pd$Level),
                        limits=c(min(pd$row_pos)-0.3, max(pd$row_pos)+0.7), expand=c(0,0)) +
     labs(x=NULL, y=NULL) +
     theme_classic(base_size=16) +
@@ -599,16 +623,16 @@ make_indicator_panel <- function(indicator_name, data_all, results_sg, results_h
   if (show_lnrr_top) {
     p_top <- plot_lnrr_top(indicator_name, data_all, ind_color, show_y_axis)
     if (!is.null(panel_label)) {
-      tag_x <- if (show_y_axis) 0.25 else 0.02
+      tag_x <- if (show_y_axis) 0.36 else 0.02
       p_top <- p_top + labs(tag=panel_label) +
-        theme(plot.tag=element_text(face="bold", size=20), plot.tag.position=c(tag_x, 0.93)) }
+        theme(plot.tag=element_text(face="bold", size=20), plot.tag.position=c(tag_x, 0.945)) }
     return(p_top / p_forest + plot_layout(heights=c(1, 3.5)))
   } else {
-    p_forest <- p_forest + labs(title=lab_of(indicator_name))
+    p_forest <- p_forest + labs(title=lab_math(lab_of(indicator_name), "bold"))
     if (!is.null(panel_label)) {
-      tag_x <- if (show_y_axis) 0.30 else 0.02
+      tag_x <- if (show_y_axis) 0.40 else 0.02
       p_forest <- p_forest + labs(tag=panel_label) +
-        theme(plot.tag=element_text(face="bold", size=20), plot.tag.position=c(tag_x, 0.97)) }
+        theme(plot.tag=element_text(face="bold", size=20), plot.tag.position=c(tag_x, 0.98)) }
     return(p_forest)
   }
 }
@@ -655,7 +679,7 @@ fig6 <- make_figure(inds_set2, data_all,
 save_fig <- function(fig, name, n_panels, has_lnrr=TRUE) {
   w <- if (n_panels==3) 11 else if (n_panels==4) 14 else if (n_panels==5) 17 else 11
   h <- if (has_lnrr) 11 else 9
-  ggsave(paste0("outputs/", name, ".pdf"), fig, width=w, height=h, dpi=300)
+  ggsave(paste0("outputs/", name, ".pdf"), fig, width=w, height=h, device=cairo_pdf)
   ggsave(paste0("outputs/", name, ".jpg"), fig, width=w, height=h, dpi=300)
 }
 save_fig(fig3,"Figure 3",5,TRUE);  print(fig3)
@@ -710,7 +734,27 @@ funnel_band <- bind_rows(lapply(ind_keep, function(ind){
 lev <- ind_keep
 funnel_pts$Indicator  <- factor(funnel_pts$Indicator,  levels=lev)
 funnel_band$Indicator <- factor(funnel_band$Indicator, levels=lev)
-panel_labels <- setNames(paste0("(", letters[seq_along(lev)], ") ", lab_of(lev)), lev)
+
+# Egger's test on study-level mean effect sizes (p values in Figure S1)
+# and Rosenthal's fail-safe number (Table S3)
+bias_summary <- bind_rows(lapply(ind_keep, function(ind){
+  es <- get_es(ind)
+  st <- es %>% group_by(StudyID) %>% summarise(yi=mean(yi), vi=mean(vi)/n(), .groups="drop")
+  eg <- tryCatch(regtest(rma(yi, vi, data=st, method="REML"), model="rma", predictor="sei"),
+                 error=function(e) NULL)
+  fs <- tryCatch(fsn(yi, vi, data=es, type="Rosenthal"), error=function(e) NULL)
+  data.frame(Indicator=ind, N_obs=nrow(es), N_study=nrow(st),
+             Egger_p=if (!is.null(eg)) eg$pval else NA,
+             FSN=if (!is.null(fs)) fs$fsnum else NA,
+             FSN_threshold=5*nrow(es)+10)   # 5n + 10, n = number of observations
+}))
+print(bias_summary)   # Egger p in Figure S1; fail-safe numbers in Table S3
+
+# panel titles with the Egger's test p value
+egger_txt <- with(bias_summary, ifelse(Egger_p < 0.001, "p < 0.001", sprintf("p = %.3f", Egger_p)))
+names(egger_txt) <- bias_summary$Indicator
+panel_labels <- setNames(paste0("(", letters[seq_along(lev)], ") ", lab_of(lev), " (", egger_txt[lev], ")"), lev)
+panel_labels <- setNames(sapply(panel_labels, function(x) deparse(lab_math(x, "bold")[[1]])), lev)
 
 pf <- ggplot() +
   geom_line(data=funnel_band, aes(x=lwr, y=se), linetype="dashed", color="grey55", linewidth=.6) +
@@ -719,7 +763,7 @@ pf <- ggplot() +
   geom_point(data=funnel_pts, aes(x=yi, y=se),
              shape=21, size=2.8, stroke=.5, color="black", fill="grey70", alpha=.75) +
   scale_y_reverse() +
-  facet_wrap(~Indicator, scales="free", labeller=labeller(Indicator=panel_labels)) +
+  facet_wrap(~Indicator, scales="free", labeller=as_labeller(panel_labels, label_parsed)) +
   theme_classic(base_size=20) +
   theme(strip.background=element_rect(fill="grey92", color="black", linewidth=1.0),
         strip.text=element_text(face="bold", size=14),
@@ -731,23 +775,8 @@ pf <- ggplot() +
         axis.ticks=element_line(color="black", linewidth=.8), axis.line=element_blank()) +
   labs(x="Log ratio of means (LnRR)", y="Standard error")
 print(pf)
-ggsave("outputs/Figure S1.pdf", pf, width=18, height=12, dpi=300)
+ggsave("outputs/Figure S1.pdf", pf, width=18, height=12, device=cairo_pdf)
 ggsave("outputs/Figure S1.jpg", pf, width=18, height=12, dpi=300)
-
-# Egger's regression test (multilevel, moderator = SE)
-bias_results <- data.frame()
-for (ind in ind_keep){
-  es  <- get_es(ind)
-  egg <- tryCatch(rma.mv(yi=yi, V=vi, mods=~sqrt(vi), random=~1|StudyID,
-                         data=es, method="REML", sparse=TRUE), error=function(e) NULL)
-  if (is.null(egg)) next
-  bias_results <- bind_rows(bias_results, data.frame(
-    Indicator=ind, N_obs=nrow(es), N_study=length(unique(es$StudyID)),
-    Egger_slope=egg$b[2], Egger_p=egg$pval[2],
-    Asymmetry=ifelse(egg$pval[2] < .05, "yes", "no"))) }
-bias_results <- bias_results %>%
-  mutate(Egger_p_fmt=ifelse(Egger_p<.001, "<0.001", sprintf("%.3f", Egger_p)))
-print(bias_results)
 ```
 
 
@@ -826,11 +855,13 @@ axis_colors_y <- group_colors_axis[ind_group[rev(ind_available)]]
 n <- n_ind
 p_heat <- ggplot(cor_df, aes(Var2, Var1)) +
   geom_tile(data=cor_df %>% filter(!is_diag), aes(fill=r), color="white", linewidth=0.4) +
+  # cells with insufficient data: white with a dark border
+  geom_tile(data=cor_df %>% filter(!is_diag, is.na(r)), fill="white", color="grey30", linewidth=0.5) +
   geom_tile(data=cor_df %>% filter(is_diag), fill="gray92", color="white", linewidth=0.4) +
   geom_text(data=cor_df %>% filter(!is_diag, !is.na(r), sig_label!=""),
             aes(label=sig_label), size=4.5, vjust=0.8, color="black") +
   scale_fill_gradient2(low="#2166AC", mid="#F5EFE3", high="#D6604D", midpoint=0,
-                       limits=c(-1,1), na.value=NA, name="Pearson r",
+                       limits=c(-1,1), na.value=NA, name="Pearson r", labels=function(x) minus(sprintf("%.1f", x)),
                        guide=guide_colorbar(barwidth=1.2, barheight=10, title.position="top")) +
   scale_x_discrete(limits=ind_available, labels=lab_of) + scale_y_discrete(limits=rev(ind_available), labels=lab_of) +
   annotate("segment", x=0.5, xend=0.5, y=0.5, yend=n+0.5, color="black", linewidth=0.8) +
@@ -847,11 +878,12 @@ p_heat <- ggplot(cor_df, aes(Var2, Var1)) +
         plot.margin=margin(10,10,10,10))
 p_heat <- p_heat +
   guides(fill = guide_colorbar(barwidth = 1.0, barheight = 7, title.position = "top")) +
-  theme(legend.position     = c(0.78, 0.74),
-        legend.justification = c(0, 0.5),
+  theme(legend.position     = c(0.79, 1.02),
+        legend.justification = c(0, 1),
         legend.background    = element_blank(),
         legend.title         = element_text(size = 12),
-        legend.text          = element_text(size = 10.5))
+        legend.text          = element_text(size = 10.5),
+        plot.margin          = margin(8,2,4,2))
 print(p_heat)
 ```
 
@@ -907,9 +939,10 @@ p_net <- ggraph(g_tidy, layout="stress") +
   scale_fill_manual(values=group_colors_net, name="Function group") +
   scale_color_manual(values=module_stroke_colors, name="Module") +
   geom_node_text(aes(label=lab_of(name)), size=4.5, fontface="bold", color="black") +
-  scale_x_continuous(expand=expansion(mult=c(0.18,0.18))) +
-  scale_y_continuous(expand=expansion(mult=c(0.12,0.12))) +
-  theme_void(base_size=13) + theme(legend.position="none", plot.margin=margin(10,10,10,10))
+  scale_x_continuous(expand=expansion(mult=c(0.36,0.04))) +
+  scale_y_continuous(expand=expansion(mult=c(0.07,0.06))) +
+  coord_cartesian(clip="off") +
+  theme_void(base_size=13) + theme(legend.position="none", plot.margin=margin(2,4,2,4))
 
 # Inset bar chart of node strength
 node_stats_plot <- node_stats %>%
@@ -930,21 +963,21 @@ p_bar_inset <- ggplot(node_stats_plot, aes(Strength, Indicator)) +
         panel.grid      = element_blank(),
         plot.subtitle   = element_text(size = 13.5, face = "bold", color = "grey25",
                                        margin = margin(b = 2)),
-        plot.background = element_rect(fill = "white", color = "grey85", linewidth = 0.4),
+        plot.background = element_blank(),
         plot.margin     = margin(4, 6, 4, 4))
 
 p_b <- p_net +
-  inset_element(p_bar_inset, left = 0.00, bottom = 0.05, right = 0.40, top = 0.54,
+  inset_element(p_bar_inset, left = 0.00, bottom = 0.00, right = 0.335, top = 0.55,
                 align_to = "panel")
 
 # Combine (a) heatmap and (b) network
-p_combined <- wrap_plots(p_heat, wrap_elements(p_b), ncol = 2, widths = c(1, 1.4)) +
+p_combined <- wrap_plots(p_heat, wrap_elements(p_b), ncol = 2, widths = c(1, 1.17)) +
   plot_annotation(tag_levels = list(c("(a)", "(b)"))) &
   theme(plot.tag = element_text(size = 18, face = "bold"), plot.tag.position = c(0.02, 0.98))
 
 print(p_combined)
-ggsave("outputs/Figure 7.pdf", p_combined, width = 15, height = 8, dpi = 300)
-ggsave("outputs/Figure 7.jpg", p_combined, width = 15, height = 8, dpi = 300)
+ggsave("outputs/Figure 7.pdf", p_combined, width = 14.6, height = 6.5, device = cairo_pdf)
+ggsave("outputs/Figure 7.jpg", p_combined, width = 14.6, height = 6.5, dpi = 300)
 ```
 
 
@@ -1157,44 +1190,45 @@ draw_radar_single <- function(values_pct, fill_color, grid_breaks=NULL) {
   short_names<-c(Physical="Physical\nproperties", Chemical="Chemical\nproperties",
                  Biological="Biological\nproperties", Crop="Crop\nproductivity",
                  Environment="Environmental\nimpacts", GHG="Greenhouse\ngas emissions")
-  lbl_r<-val_to_r(v_max)*1.20
   label_df <- df_plot %>% mutate(
     full_name = short_names[as.character(Category)],
-    val_label = sprintf("(%.2f%%)", value),
-    lx = lbl_r*cos(angle), ly = lbl_r*sin(angle),
+    val_label = minus(sprintf("(%.1f%%)", value)),
+    # category names outside the hexagon (radius 1), values just below the names
+    lx = 1.125*cos(angle),
+    ly = case_when(sin(angle)>0.9~1.39, sin(angle)< -0.9~ -1.20, TRUE~1.04*sin(angle)),
     ha = case_when(cos(angle)>0.15~0, cos(angle)< -0.15~1, TRUE~0.5),
-    va_name = case_when(sin(angle)>0.15~0, sin(angle)< -0.15~1, TRUE~0.5),
-    ly_val = ly - 0.34,
-    va_val = case_when(sin(angle)>0.15~0, sin(angle)< -0.15~1, TRUE~0.5),
+    ly_val = ly - 0.23,
     label_color = unname(group_colors[cat_to_long[as.character(Category)]]))
-  tick_df<-data.frame(val=grid_breaks, x=-0.06, y=val_to_r(grid_breaks), lab=paste0(grid_breaks,"%"))
+  tick_df<-data.frame(val=grid_breaks, x=-0.06, y=val_to_r(grid_breaks)+0.025, lab=paste0(grid_breaks,"%"))
   ggplot() +
     geom_path(data=grid_df, aes(x,y,group=factor(grp)), color="grey82", linewidth=0.45) +
-    geom_path(data=zero_hex, aes(x,y), color="grey50", linewidth=0.8) +
+    geom_path(data=zero_hex, aes(x,y), color="black", linewidth=0.8) +
     geom_segment(data=spoke_df, aes(x=x0,y=y0,xend=x1,yend=y1), color="grey82", linewidth=0.45) +
     geom_polygon(data=df_closed, aes(x,y), fill=fill_color, alpha=0.25, color=NA) +
     geom_path(data=df_closed, aes(x,y), color=fill_color, linewidth=1.4) +
-    geom_point(data=df_plot, aes(x,y), color=fill_color, size=3.2) +
+    # points: blue for positive and muted red for negative contributions
+    geom_point(data=df_plot, aes(x,y), shape=21, size=4.2, stroke=1, color="white",
+               fill=ifelse(df_plot$value >= 0, "#2F6DB5", "#C8553D")) +
     geom_text(data=tick_df, aes(x,y,label=lab), size=5.0, color="black", hjust=1) +
     geom_text(data=label_df,
-              aes(lx,ly,label=full_name,hjust=ha,vjust=va_name,color=label_color),
+              aes(lx,ly,label=full_name,hjust=ha,color=label_color),
               size=6.5, fontface="bold", lineheight=0.9) +
     geom_text(data=label_df,
-          aes(lx, ly_val, label=val_label, hjust=ha, vjust=va_val),
+          aes(lx, ly_val, label=val_label, hjust=ha),
           size=5.5, color="black") +
     scale_color_identity() +
-    annotate("text", x=0, y=-1.95, label=sprintf("Overall soil health: %.2f%%", sum(values_pct)),
+    annotate("text", x=0, y=-1.68, label=sprintf("Overall soil health: %.1f%%", sum(values_pct)),
              size=6.5, color="black", fontface="bold", hjust=0.5) +
-    coord_fixed(xlim=c(-2.1,2.1), ylim=c(-2.15,1.55), clip="off") +
-    theme_void() + theme(plot.margin=margin(20,25,20,25))
+    coord_fixed(xlim=c(-1.90,1.70), ylim=c(-1.80,1.58), expand=FALSE, clip="off") +
+    theme_void() + theme(plot.margin=margin(4,4,4,4))
 }
 
 values_overall <- radar_data %>% arrange(match(Category, categories)) %>% pull(Category_Score)
 unified_breaks <- seq(0, 9, by = 3)
 p_overall <- draw_radar_single(values_overall, "#4A4A4A", unified_breaks)
 print(p_overall)
-ggsave("outputs/Figure 8.pdf", p_overall, width=10, height=9)
-ggsave("outputs/Figure 8.jpg", p_overall, width=10, height=9, dpi=300)
+ggsave("outputs/Figure 8.pdf", p_overall, width=7.4, height=6.95, device=cairo_pdf)
+ggsave("outputs/Figure 8.jpg", p_overall, width=7.4, height=6.95, dpi=300, bg="white")
 
 # Table: oriented effect size of each indicator
 effect_table <- meta_all %>%

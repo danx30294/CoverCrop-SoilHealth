@@ -13,5 +13,5 @@
 # Office temporary files
 ~$*
 
-# Manuscript draft
-方法和结果.docx
+# Cropland map (downloaded by the code)
+data/Global_cropland_3km_2019.tif
